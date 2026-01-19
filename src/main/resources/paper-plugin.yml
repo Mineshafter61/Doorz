@@ -1,0 +1,14 @@
+name: doorz
+version: ${version}
+main: mikeshafter.doorz.Doorz
+api-version: '1.21'
+dependencies:
+  server:
+    BKCommonLib:
+      load: BEFORE
+      required: true
+      join-classpath: true
+    Train_Carts:
+      load: BEFORE
+      required: true
+      join-classpath: true

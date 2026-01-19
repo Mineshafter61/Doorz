@@ -1,0 +1,7 @@
+name: doorz
+version: '1.21.800'
+main: mikeshafter.doorz.Doorz
+api-version: '1.21'
+depend:
+  - Train_Carts
+  - BKCommonLib
