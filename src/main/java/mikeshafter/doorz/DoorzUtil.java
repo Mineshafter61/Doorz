@@ -8,15 +8,16 @@ import net.kyori.adventure.text.TextComponent;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.Lightable;
 import org.bukkit.block.data.type.Fence;
 import org.bukkit.block.data.type.GlassPane;
-import org.bukkit.entity.EntityType;
 import java.util.*;
 
 
 public class DoorzUtil {
 
 public static Map<Location, PlatformGate> gates = Collections.synchronizedMap(new HashMap<>());
+public static Set<Location> lamps = Collections.synchronizedSet(new HashSet<>());
 
 /**
  * Parse a string to ticks
@@ -51,23 +52,26 @@ public static long parseTicks(String timestring) {
  * @param loc {@link org.bukkit.Location} of the door
  * @param direction direction to open the door in
  * @param openTime time the door should stay open
- * @param radius If there are no {@link org.bukkit.entity.Player} within this radius, the door will stay closed.
-*/
-public static void openDoor (Location loc, BlockFace direction, long openTime, int radius) {
+ */
+public static void openDoor (Location loc, BlockFace direction, long openTime) {
     Block block = loc.getBlock();
-    // optimise code
-    if (!(block.getType() == Material.AIR || block.getType() == Material.CAVE_AIR || block.getType() == Material.VOID_AIR) && (block.getBlockData() instanceof Fence || block.getBlockData() instanceof GlassPane) && !loc.getWorld().getNearbyEntities(loc, radius, radius, radius, (entity) -> entity.getType() == EntityType.PLAYER).isEmpty()) {
-        PlatformGate platformGate = new PlatformGate(block, direction, openTime);
-        platformGate.openGate();
-        gates.put(loc, platformGate);
-    }
+
+    // Only validate block type
+    if (!(block.getBlockData() instanceof Fence || block.getBlockData() instanceof GlassPane) || block.getType().isAir()) return;
+
+    // Do NOT do player detection here
+    PlatformGate platformGate = new PlatformGate(block, direction, openTime);
+    platformGate.openGate();
+
+    // Use block location key (immutable)
+    gates.put(block.getLocation().toBlockLocation(), platformGate);
 }
 
 /**
  * Closes a door given its location
  *
  * @param loc {@link org.bukkit.Location} of the door
-*/
+ */
 public static void closeDoor (Location loc) {
     if (gates.get(loc) != null) {
         //Doorz.getPlugin(Doorz.class).getLogger().info("Closing gate " + loc.getBlockX() + " " + loc.getBlockY() + " " + loc.getBlockZ());
@@ -76,26 +80,57 @@ public static void closeDoor (Location loc) {
     }
 }
 
-/**
- * Closes a door given its world, x, y and z coordinates.
- *
- * @param world World the door is found in
- * @param x X coordinate of the door
- * @param y Y coordinate of the door
- * @param z Z coordinate of the door
-*/
-public static void closeDoor(World world, int x, int y, int z) {
-    Location location = new Location(world, x, y, z);
-    closeDoor(location);
+public static void flashLamp (Location location, long openTicks) {
+    Block block = location.getBlock();
+    if (block.getState().getBlockData() instanceof Lightable lightable) {
+        Runnable flashOpen = () -> {
+            lightable.setLit(!lightable.isLit());
+            block.setBlockData(lightable);
+        };
+
+        Runnable flashClose = () -> {
+            if (!(location.getBlock().getBlockData() instanceof Fence) && !(location.getBlock().getBlockData() instanceof GlassPane)) return;
+            lightable.setLit(!lightable.isLit());
+            block.setBlockData(lightable);
+        };
+
+        // opening
+        var open = Bukkit.getScheduler().runTaskTimer(Doorz.getPlugin(Doorz.class), flashOpen, 0, 5);
+        Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), open::cancel, 40);
+        Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), () -> {
+            lightable.setLit(true);
+            block.setBlockData(lightable);
+            lamps.add(location);
+        }, 45);
+
+        // closing
+        var close = Bukkit.getScheduler().runTaskTimer(Doorz.getPlugin(Doorz.class), flashClose, openTicks + 45, 5);
+        Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), close::cancel, openTicks + 85);
+        Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), () -> {
+            lightable.setLit(false);
+            block.setBlockData(lightable);
+            lamps.remove(location);
+        }, openTicks + 90);
+    }
 }
 
-/**
- * Turn relative coordinates into absolute coordinates
- *
- * @param str Relative coordinate string
- * @param i   Current coordinate integer
- * @return Absolute coordinates from relative coordinates
- */
+public static void flashLamp (Location location, boolean endOn) {
+    Block block = location.getBlock();
+    if (block.getState().getBlockData() instanceof Lightable lightable) {
+        var flashTask = Bukkit.getScheduler().runTaskTimer(Doorz.getPlugin(Doorz.class), () -> {
+            lightable.setLit(!lightable.isLit());
+            block.setBlockData(lightable);
+        }, 0, 5);
+        Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), flashTask::cancel, 40);
+        Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), () -> {
+            lightable.setLit(endOn);
+            block.setBlockData(lightable);
+            if (endOn) lamps.add(location);
+            else lamps.remove(location);
+        }, 45);
+    }
+}
+   
 public static int parseRelative (String str, int i) {
     if (!str.startsWith("~")) return Integer.parseInt(str);
     if (str.substring(1).isEmpty()) return i;

@@ -5,14 +5,10 @@ import com.bergerkiller.bukkit.tc.events.SignChangeActionEvent;
 import com.bergerkiller.bukkit.tc.signactions.SignActionType;
 import com.bergerkiller.bukkit.tc.signactions.TrainCartsSignAction;
 import com.bergerkiller.bukkit.tc.utils.SignBuildOptions;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.block.Block;
 import org.bukkit.block.Sign;
-import org.bukkit.block.data.Lightable;
-import org.bukkit.block.data.type.Fence;
-import org.bukkit.block.data.type.GlassPane;
 import org.bukkit.block.sign.Side;
+import org.bukkit.entity.EntityType;
 import java.util.List;
 import java.util.stream.DoubleStream;
 
@@ -24,7 +20,7 @@ public SignActionPSD () {
 
 @Override
 public void execute (SignActionEvent info) {
-	if (!info.isAction(SignActionType.REDSTONE_CHANGE, SignActionType.GROUP_ENTER, SignActionType.GROUP_LEAVE) || !info.hasRailedMember()) return;
+	if (!info.isAction(SignActionType.REDSTONE_CHANGE, SignActionType.GROUP_ENTER) || !info.hasRailedMember()) return;
 
 	double trainLength = info.getGroup().parallelStream().flatMapToDouble(
 		m -> DoubleStream.of(m.getCartCouplerLength())
@@ -64,7 +60,7 @@ public void execute (SignActionEvent info) {
 				Location newLoc = new Location(l.getWorld(), x, y, z);
 				if (newLoc.getBlock().getState() instanceof Sign sign) {
 					List<String> lines = DoorzUtil.parseComponents(sign.getSide(Side.FRONT).lines());
-					if (newLoc.distanceSquared(l) <= radiusSquared && lines.get(0).equalsIgnoreCase("[psd]")) {
+					if (newLoc.distanceSquared(l) <= radiusSquared && lines.getFirst().equalsIgnoreCase("[psd]")) {
 						executePSDSign(sign, info.isPowered());
 					}
 				}
@@ -78,6 +74,11 @@ public boolean build (SignChangeActionEvent event) {
 	return SignBuildOptions.create().setName("train door and platform door opener").setDescription("automatically open train and platform doors").handle(event.getPlayer());
 }
 
+private String[] splitOrNull (String s) {
+	if (s.isBlank()) return new String[0];
+	else return s.split(" ");
+}
+
 /**
  * PSD sign format:
  * [psd]
@@ -87,7 +88,7 @@ public boolean build (SignChangeActionEvent event) {
  */
 private void executePSDSign (Sign sign, boolean open) {
 	List<String> lines = DoorzUtil.parseComponents(sign.getSide(Side.FRONT).lines());
-	if (!lines.get(0).equalsIgnoreCase("[psd]")) return;
+	if (!lines.getFirst().equalsIgnoreCase("[psd]")) return;
 
 	var l = DoorzUtil.getReferenceBlock(sign).getLocation();
 	int x = l.getBlockX();
@@ -96,7 +97,7 @@ private void executePSDSign (Sign sign, boolean open) {
 	var w = l.getWorld();
 
 	if (open) {
-		String[] dims = lines.get(1).split(" ");
+		String[] dims = splitOrNull(lines.get(1));
 		int scanHeight, radius;
 		if (dims.length == 0) {
 			scanHeight = 5;
@@ -114,70 +115,23 @@ private void executePSDSign (Sign sign, boolean open) {
 		openTicks = openTicks > 0 && openTicks < 6000L ? openTicks : 6000L;
 		var dir = Direction.parse(lines.get(3).trim()).getDirection(DoorzUtil.getSignFacing(sign));
 
-		for (int i = 1; i <= scanHeight; i++) {
-			var location = new Location(w, x, y + i, z);
-			// open for 5 minutes if no time is set
-			DoorzUtil.openDoor(location, dir, openTicks, radius);
+		var location = new Location(w, x, y, z);
+		if (w.getNearbyEntities(location, radius, radius, radius, (entity) -> entity.getType() == EntityType.PLAYER).isEmpty()) return;
 
-			// TODO: if openticks > 0 but the door is closed before the timer ends, DO NOT continue with flashLamp(location, openTicks)!!!
-			if (openTicks > 0) {flashLamp(location, openTicks);}
-			else {flashLamp(location, true);}
+		for (int i = 1; i <= scanHeight; i++) {
+			location.add(0, 1d, 0);
+			// open for 5 minutes if no time is set
+			DoorzUtil.openDoor(location, dir, openTicks);
+			DoorzUtil.flashLamp(location, openTicks);
 		}
 	}
 	else {
 		for (int i = 1; i <= 5; i++) {
-			var location = new Location(w, x, y + i, z);
-			location.add(0d, 1d, 0d);
+			var location = new Location(w, x, y + i + 1, z);
 			DoorzUtil.closeDoor(location);
-			flashLamp(location, false);
+			if (DoorzUtil.lamps.contains(location))
+				DoorzUtil.flashLamp(location, false);
 		}
-	}
-}
-
-private void flashLamp (Location location, long openTicks) {
-	Block block = location.getBlock();
-	if (block.getState().getBlockData() instanceof Lightable lightable) {
-		Runnable flashOpen = () -> {
-			lightable.setLit(!lightable.isLit());
-			block.setBlockData(lightable);
-		};
-
-		Runnable flashClose = () -> {
-			if (!(location.getBlock().getBlockData() instanceof Fence) && !(location.getBlock().getBlockData() instanceof GlassPane)) return;
-			lightable.setLit(!lightable.isLit());
-			block.setBlockData(lightable);
-		};
-
-		// opening
-		var open = Bukkit.getScheduler().runTaskTimer(Doorz.getPlugin(Doorz.class), flashOpen, 0, 5);
-		Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), open::cancel, 40);
-		Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), () -> {
-			lightable.setLit(true);
-			block.setBlockData(lightable);
-		}, 45);
-
-		// closing
-		var close = Bukkit.getScheduler().runTaskTimer(Doorz.getPlugin(Doorz.class), flashClose, openTicks + 45, 5);
-		Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), close::cancel, openTicks + 85);
-		Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), () -> {
-			lightable.setLit(false);
-			block.setBlockData(lightable);
-		}, openTicks + 90);
-	}
-}
-
-private void flashLamp (Location location, boolean endOn) {
-	Block block = location.getBlock();
-	if (block.getState().getBlockData() instanceof Lightable lightable) {
-		var flashTask = Bukkit.getScheduler().runTaskTimer(Doorz.getPlugin(Doorz.class), () -> {
-			lightable.setLit(!lightable.isLit());
-			block.setBlockData(lightable);
-		}, 0, 5);
-		Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), flashTask::cancel, 40);
-		Bukkit.getScheduler().runTaskLater(Doorz.getPlugin(Doorz.class), () -> {
-			lightable.setLit(endOn);
-			block.setBlockData(lightable);
-		}, 45);
 	}
 }
 }
